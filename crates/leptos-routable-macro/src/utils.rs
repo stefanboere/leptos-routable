@@ -1,6 +1,7 @@
 use syn::{parse2, File};
 use proc_macro2::{TokenStream as TokenStream2};
 use prettyplease::unparse;
+use quote::quote;
 
 #[allow(unused)]
 pub(crate) fn format_generated_code(expanded: TokenStream2) -> TokenStream2 {
@@ -32,3 +33,130 @@ pub(crate) fn build_variant_view_name(
     syn::Ident::new(&full_name, variant_ident.span())
 }
 
+/// Converts a PascalCase identifier to snake_case
+fn to_snake_case(s: &str) -> String {
+    let mut result = String::new();
+    let mut chars = s.chars().peekable();
+
+    while let Some(c) = chars.next() {
+        if c.is_uppercase() {
+            // Add underscore before uppercase letter if:
+            // 1. We're not at the start
+            // 2. The next char is lowercase (avoid turning "URLPath" into "u_r_l_path")
+            if !result.is_empty() {
+                if let Some(&next) = chars.peek() {
+                    if next.is_lowercase() {
+                        result.push('_');
+                    }
+                }
+            }
+            result.extend(c.to_lowercase());
+        } else {
+            result.push(c);
+        }
+    }
+
+    result
+}
+
+/// Builds a module path for a route view component
+///
+/// For example, with module_prefix = "routes", variant_ident = "Dashboard", is_parent = true:
+/// Returns: `crate::routes::dashboard::layout::Layout`
+pub(crate) fn build_module_view_path(
+    variant_ident: &syn::Ident,
+    is_parent: bool,
+    module_prefix: &str,
+) -> TokenStream2 {
+    let module_name = to_snake_case(&variant_ident.to_string());
+    let view_or_layout = if is_parent { "layout" } else { "view" };
+    let component_name = if is_parent { "Layout" } else { "View" };
+
+    // Convert path separators (/) to Rust module separators (::)
+    let module_prefix_normalized = module_prefix.replace('/', "::");
+
+    let path_tokens: TokenStream2 = format!(
+        "crate::{}::{}::{}::{}",
+        module_prefix_normalized,
+        module_name,
+        view_or_layout,
+        component_name
+    ).parse().unwrap();
+
+    path_tokens
+}
+
+/// Builds a module path for a route state type
+///
+/// Examples:
+/// - Regular route state: build_module_state_path("Dashboard", false, "routes")
+///   → crate::routes::dashboard::state::State
+/// - SubState: build_module_state_path("Dashboard", true, "routes")
+///   → crate::routes::dashboard::sub_routes::state::State
+pub(crate) fn build_module_state_path(
+    variant_ident: &syn::Ident,
+    is_sub_state: bool,
+    module_prefix: &str,
+) -> TokenStream2 {
+    let module_name = to_snake_case(&variant_ident.to_string());
+    let module_prefix_normalized = module_prefix.replace('/', "::");
+
+    let path_tokens: TokenStream2 = if is_sub_state {
+        format!(
+            "crate::{}::{}::sub_routes::state::State",
+            module_prefix_normalized,
+            module_name
+        )
+    } else {
+        format!(
+            "crate::{}::{}::state::State",
+            module_prefix_normalized,
+            module_name
+        )
+    }.parse().unwrap();
+
+    path_tokens
+}
+
+/// Builds the root state path for an enum
+///
+/// Example: build_root_state_path("routes") → crate::routes::state::State
+pub(crate) fn build_root_state_path(module_prefix: &str) -> TokenStream2 {
+    let module_prefix_normalized = module_prefix.replace('/', "::");
+
+    format!(
+        "crate::{}::state::State",
+        module_prefix_normalized
+    ).parse().unwrap()
+}
+
+/// Chunks children into nested tuples when count exceeds 16.
+///
+/// This works around Rust's tuple trait implementation limits.
+/// The `MatchNestedRoutes` trait is only implemented for tuples up to 16 elements,
+/// but it's also implemented for tuples of tuples, allowing unlimited nesting.
+///
+/// # Examples
+/// - 5 routes:  `(R1, R2, R3, R4, R5)`
+/// - 17 routes: `((R1, ..., R16), (R17,))`
+/// - 33 routes: `((R1, ..., R16), (R17, ..., R32), (R33,))`
+pub(crate) fn chunk_children_tokens(children: &[TokenStream2]) -> TokenStream2 {
+    const MAX_TUPLE_SIZE: usize = 16;
+
+    if children.is_empty() {
+        quote! { () }
+    } else if children.len() <= MAX_TUPLE_SIZE {
+        // Single flat tuple - no chunking needed
+        quote! { (#(#children),*) }
+    } else {
+        // Chunk into nested tuples to work around trait implementation limits
+        let chunks: Vec<TokenStream2> = children
+            .chunks(MAX_TUPLE_SIZE)
+            .map(|chunk| {
+                let chunk = chunk.to_vec();
+                quote! { (#(#chunk),*) }
+            })
+            .collect();
+        quote! { (#(#chunks),*) }
+    }
+}
