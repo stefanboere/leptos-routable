@@ -22,6 +22,10 @@ pub enum TestRoutes {
     #[parent_route(path = "/admin")]
     Admin(AdminRoutes),
 
+    // Shares the `/admin` prefix; only reached when `AdminRoutes` doesn't match
+    #[parent_route(path = "/admin")]
+    AdminExtra(AdminExtraRoutes),
+
     #[fallback]
     #[route(path = "/404")]
     NotFound,
@@ -41,7 +45,16 @@ pub enum AdminRoutes {
     AdminNotFound,
 }
 
+#[derive(Routable, PartialEq, Debug)]
+#[routes(view_prefix = "", view_suffix = "View", transition = false)]
+pub enum AdminExtraRoutes {
+    #[route(path = "/logs/:id")]
+    AdminLogs { id: u64 },
+}
+
 // Stub view functions - these won't actually be called in tests
+fn AdminExtraView() -> &'static str { "admin_extra" }
+fn AdminLogsView() -> &'static str { "admin_logs" }
 fn HomeView() -> &'static str { "home" }
 fn AboutView() -> &'static str { "about" }
 fn UserView() -> &'static str { "user" }
@@ -114,6 +127,12 @@ mod tests {
     fn test_from_str_nested_admin_settings() {
         let route = TestRoutes::from_str("/admin/settings").unwrap();
         assert_eq!(route, TestRoutes::Admin(AdminRoutes::AdminSettings));
+    }
+
+    #[test]
+    fn test_from_str_shared_parent_prefix_falls_through() {
+        let route = TestRoutes::from_str("/admin/logs/7").unwrap();
+        assert_eq!(route, TestRoutes::AdminExtra(AdminExtraRoutes::AdminLogs { id: 7 }));
     }
 
     #[test]

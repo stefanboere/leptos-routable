@@ -1024,11 +1024,13 @@ fn build_variant_constructor(
                                 "/".to_string()
                             };
 
-                            // Parse nested route using FromStr
-                            let nested = <#field_ty as ::std::str::FromStr>::from_str(&remaining_path)
-                                .map_err(|_| format!("Failed to parse nested route at path: {}", input))?;
-
-                            return Ok(#enum_ident::#variant_ident(nested));
+                            // Parse nested route using FromStr. If no child matches, fall
+                            // through to the next variant, so several parent routes can share
+                            // a path prefix (like the router, which skips a parent whose
+                            // children don't match).
+                            if let Ok(nested) = <#field_ty as ::std::str::FromStr>::from_str(&remaining_path) {
+                                return Ok(#enum_ident::#variant_ident(nested));
+                            }
                         }
                     })
                 } else {
